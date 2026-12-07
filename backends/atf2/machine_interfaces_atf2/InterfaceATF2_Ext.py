@@ -23,6 +23,7 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         return 'ATF2_Ext'
 
     def __init__(self, bg_shots=10.0, nsamples=10, nominal_intensity=0.15, wfs_intensity=0.1):
+        self.log = print
         self.screen_backgrounds = {}
         self.nsamples = nsamples
         self.bpm_sample_interval_s = 0.5
@@ -416,10 +417,14 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
     def get_twiss_evolution(self, *args, **kwargs):
         return self.tracking_interface.get_twiss_evolution(*args, **kwargs)
 
+    # QF13X is powered in series with QF15X and has no current PVs of its own:
+    # reading QF13X gives QF15X's current, setting QF13X sets both magnets.
+    COMMON_SUPPLY = {"QF13X": "QF15X"}
+
     def _quadrupole_current_pv_name(self,name):
         if name.startswith("M") and name[1:].startswith(("QF", "QD", "QM")):
-            return name[1:]
-        return name
+            name = name[1:]
+        return self.COMMON_SUPPLY.get(name, name)
 
     def _quad_mover_pv_name(self,name):
         return self.qmag_alias_to_canonical.get(name, name)
