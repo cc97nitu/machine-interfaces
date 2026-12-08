@@ -437,28 +437,33 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
             names = [names]
         names = [name for name in names if name in self.quadrupoles]
 
-        # All PVs of all magnets in one caget_many: channel access connects and reads them
-        # in parallel instead of one connection (and, for a missing PV, one timeout) after another.
+        # The PVs are read with caget_many: channel access connects and reads them in parallel
+        # instead of one connection (and, for a missing PV, one timeout) after another.
+        # caget_many gives None for a PV not connected within connection_timeout for the whole
+        # list, so the currents are read first and on their own, the mover PVs (many of which
+        # do not exist) afterwards.
         current_fields = ("currentWrite", "current", "currentRead")
         mover_keys = ("pv_set_x", "pv_set_y", "pv_set_roll", "pv_read_enc_x", "pv_read_enc_y", "pv_read_enc_roll")
-        pv_names = []
+        current_names = [self._quadrupole_current_pv_name(name) for name in names]
+        mover_pv_names = []
         for name in names:
-            current_name = self._quadrupole_current_pv_name(name)
             mover_name = self._quad_mover_pv_name(name)
             mover_pv = self.qmag_pv.get(mover_name)
             if mover_pv is None:
                 mover_pv = self._build_qmag_pv_names(mover_name)
                 self.qmag_pv[mover_name] = mover_pv
-            pv_names += [f"{current_name}:{field}" for field in current_fields]
-            pv_names += [mover_pv[key] for key in mover_keys]
-        values = caget_many(pv_names, timeout=0.7, connection_timeout=2.0)
-        values = np.array([self.make_safe_float(v, default=np.nan) for v in values], dtype=float)
-        values = values.reshape(len(names), len(current_fields) + len(mover_keys))
+            mover_pv_names += [mover_pv[key] for key in mover_keys]
 
-        desired, current, current_read = values[:, 0], values[:, 1], values[:, 2]
+        def read(pv_names, connection_timeout):
+            values = caget_many(pv_names, timeout=0.7, connection_timeout=connection_timeout)
+            values = np.array([self.make_safe_float(v, default=np.nan) for v in values], dtype=float)
+            return values.reshape(len(names), -1)
+
+        currents = read([f"{c}:{field}" for c in current_names for field in current_fields], 5.0)
+        desired, current, current_read = currents.T
         iact = np.where(np.isfinite(current), current, current_read)
         ides = np.where(np.isfinite(desired), desired, iact)
-        xdes, ydes, rolldes, xact, yact, rollact = values[:, 3:].T
+        xdes, ydes, rolldes, xact, yact, rollact = read(mover_pv_names, 2.0).T
 
         try:
             bdes = np.array([self.current_to_k1l(n, i) for n, i in zip(names, ides)], dtype=float)
