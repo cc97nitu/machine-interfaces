@@ -1,7 +1,7 @@
 import RF_Track as rft
 import sys, time, math, os, threading, struct, ctypes, subprocess
 import numpy as np
-from epics import PV, ca, caget
+from epics import PV, ca, caget, caget_many
 from machine_interfaces.Interfaces.AbstractMachineInterface import AbstractMachineInterface
 from collections import defaultdict
 from machine_interfaces_atf2.InterfaceATF2_Ext_RFTrack import InterfaceATF2_Ext_RFTrack
@@ -436,36 +436,29 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         if type(names) == str:
             names = [names]
         names = [name for name in names if name in self.quadrupoles]
-        ides, iact = [], []
-        xdes, ydes, rolldes = [], [], []
-        xact, yact, rollact = [], [], []
 
+        # All PVs of all magnets in one caget_many: channel access connects and reads them
+        # in parallel instead of one connection (and, for a missing PV, one timeout) after another.
+        current_fields = ("currentWrite", "current", "currentRead")
+        mover_keys = ("pv_set_x", "pv_set_y", "pv_set_roll", "pv_read_enc_x", "pv_read_enc_y", "pv_read_enc_roll")
+        pv_names = []
         for name in names:
-            print(" 'Getting quadrupoles' PVs ...")
             current_name = self._quadrupole_current_pv_name(name)
             mover_name = self._quad_mover_pv_name(name)
             mover_pv = self.qmag_pv.get(mover_name)
             if mover_pv is None:
                 mover_pv = self._build_qmag_pv_names(mover_name)
                 self.qmag_pv[mover_name] = mover_pv
-            desired_current = self._pv_get(f"{current_name}:currentWrite", default=np.nan, timeout=0.7)
-            actual_current = self._pv_get(f"{current_name}:current", default=np.nan, timeout=0.7)
-            if not np.isfinite(actual_current):
-                actual_current = self._pv_get(f"{current_name}:currentRead", default=np.nan, timeout=0.7)
-            if not np.isfinite(desired_current):
-                desired_current = actual_current
+            pv_names += [f"{current_name}:{field}" for field in current_fields]
+            pv_names += [mover_pv[key] for key in mover_keys]
+        values = caget_many(pv_names, timeout=0.7, connection_timeout=2.0)
+        values = np.array([self.make_safe_float(v, default=np.nan) for v in values], dtype=float)
+        values = values.reshape(len(names), len(current_fields) + len(mover_keys))
 
-            ides.append(desired_current)
-            iact.append(actual_current)
-            xdes.append(self._pv_get(mover_pv.get("pv_set_x"), default=np.nan))
-            ydes.append(self._pv_get(mover_pv.get("pv_set_y"), default=np.nan))
-            rolldes.append(self._pv_get(mover_pv.get("pv_set_roll"), default=np.nan))
-            xact.append(self._pv_get(mover_pv.get("pv_read_enc_x"), default=np.nan))
-            yact.append(self._pv_get(mover_pv.get("pv_read_enc_y"), default=np.nan))
-            rollact.append(self._pv_get(mover_pv.get("pv_read_enc_roll"), default=np.nan))
-
-        ides = np.array(ides, dtype=float)
-        iact = np.array(iact, dtype=float)
+        desired, current, current_read = values[:, 0], values[:, 1], values[:, 2]
+        iact = np.where(np.isfinite(current), current, current_read)
+        ides = np.where(np.isfinite(desired), desired, iact)
+        xdes, ydes, rolldes, xact, yact, rollact = values[:, 3:].T
 
         try:
             bdes = np.array([self.current_to_k1l(n, i) for n, i in zip(names, ides)], dtype=float)
