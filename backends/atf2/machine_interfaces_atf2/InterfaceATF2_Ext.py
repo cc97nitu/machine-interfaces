@@ -984,14 +984,12 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
 
     def get_icts(self, names=None):
         print("Reading ict's...")
-        charge = []
-        for ict in self.ict_names:
-            pv = PV(f'{ict}')
-            charge.append(pv.get())
+        # all ICTs at once (parallel channel access); an ICT that does not answer gives NaN
+        values = caget_many(self.ict_names, timeout=0.5, connection_timeout=1.0)
 
         icts = {
             "names": self.ict_names,
-            "charge": np.array(charge),
+            "charge": np.array([self.make_safe_float(v, default=np.nan) for v in values], dtype=float),
         }
 
         if isinstance(names, str):
