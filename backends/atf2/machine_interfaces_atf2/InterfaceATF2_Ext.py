@@ -31,7 +31,7 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         self.lattice = rft.Lattice(self.twiss_path)
         self.lattice.set_tt_nsteps(0)
         self.electronmass = 0.51099895 # MeV/c^2
-        self.Pref = 1.2999999e3 # MeV/c, until a PV is specified
+        self.Pref = 1.2819999e3 # MeV/c (1.282 GeV), until a PV is specified
         self.screen_names = ['OTR0X', 'OTR1X', 'OTR2X', 'OTR3X']
         self.screen_pv_names = {
             'OTR0X': 'mOTR0',

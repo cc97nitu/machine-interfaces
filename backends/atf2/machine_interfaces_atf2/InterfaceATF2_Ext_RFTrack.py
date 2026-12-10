@@ -36,7 +36,7 @@ class InterfaceATF2_Ext_RFTrack(AbstractMachineInterface):
         self.screens = [e.get_name() for e in self.lattice.get_screens()]
         self.quadrupoles = list(dict.fromkeys(self._original_quad_name(e.get_name()) for e in self.lattice.get_quadrupoles()))
         self.sextupoles = self._get_element_names_from_twiss_types({"SEXTUPOLE"})
-        self.Pref = 1.2999999e3  # 1.3 GeV/c
+        self.Pref = 1.2819999e3  # MeV/c, 1.282 GeV
         self.nparticles = nparticles
         self.electronmass = rft.electronmass
         self.population = population
