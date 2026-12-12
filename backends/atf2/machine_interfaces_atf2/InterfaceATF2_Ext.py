@@ -1,7 +1,7 @@
 import RF_Track as rft
 import sys, time, math, os, threading, struct, ctypes, subprocess
 import numpy as np
-from epics import PV, ca, caget
+from epics import PV, ca, caget, caget_many
 from machine_interfaces.Interfaces.AbstractMachineInterface import AbstractMachineInterface
 from collections import defaultdict
 from machine_interfaces_atf2.InterfaceATF2_Ext_RFTrack import InterfaceATF2_Ext_RFTrack
@@ -23,6 +23,7 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         return 'ATF2_Ext'
 
     def __init__(self, bg_shots=10.0, nsamples=10, nominal_intensity=0.15, wfs_intensity=0.1):
+        self.log = print
         self.screen_backgrounds = {}
         self.nsamples = nsamples
         self.bpm_sample_interval_s = 0.5
@@ -30,7 +31,7 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         self.lattice = rft.Lattice(self.twiss_path)
         self.lattice.set_tt_nsteps(0)
         self.electronmass = 0.51099895 # MeV/c^2
-        self.Pref = 1.2999999e3 # MeV/c, until a PV is specified
+        self.Pref = 1.2819999e3 # MeV/c (1.282 GeV), until a PV is specified
         self.screen_names = ['OTR0X', 'OTR1X', 'OTR2X', 'OTR3X']
         self.screen_pv_names = {
             'OTR0X': 'mOTR0',
@@ -416,10 +417,14 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
     def get_twiss_evolution(self, *args, **kwargs):
         return self.tracking_interface.get_twiss_evolution(*args, **kwargs)
 
+    # QF13X is powered in series with QF15X and has no current PVs of its own:
+    # reading QF13X gives QF15X's current, setting QF13X sets both magnets.
+    COMMON_SUPPLY = {"QF13X": "QF15X"}
+
     def _quadrupole_current_pv_name(self,name):
         if name.startswith("M") and name[1:].startswith(("QF", "QD", "QM")):
-            return name[1:]
-        return name
+            name = name[1:]
+        return self.COMMON_SUPPLY.get(name, name)
 
     def _quad_mover_pv_name(self,name):
         return self.qmag_alias_to_canonical.get(name, name)
@@ -431,36 +436,34 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         if type(names) == str:
             names = [names]
         names = [name for name in names if name in self.quadrupoles]
-        ides, iact = [], []
-        xdes, ydes, rolldes = [], [], []
-        xact, yact, rollact = [], [], []
 
+        # The PVs are read with caget_many: channel access connects and reads them in parallel
+        # instead of one connection (and, for a missing PV, one timeout) after another.
+        # caget_many gives None for a PV not connected within connection_timeout for the whole
+        # list, so the currents are read first and on their own, the mover PVs (many of which
+        # do not exist) afterwards.
+        current_fields = ("currentWrite", "current", "currentRead")
+        mover_keys = ("pv_set_x", "pv_set_y", "pv_set_roll", "pv_read_enc_x", "pv_read_enc_y", "pv_read_enc_roll")
+        current_names = [self._quadrupole_current_pv_name(name) for name in names]
+        mover_pv_names = []
         for name in names:
-            print(" 'Getting quadrupoles' PVs ...")
-            current_name = self._quadrupole_current_pv_name(name)
             mover_name = self._quad_mover_pv_name(name)
             mover_pv = self.qmag_pv.get(mover_name)
             if mover_pv is None:
                 mover_pv = self._build_qmag_pv_names(mover_name)
                 self.qmag_pv[mover_name] = mover_pv
-            desired_current = self._pv_get(f"{current_name}:currentWrite", default=np.nan, timeout=0.7)
-            actual_current = self._pv_get(f"{current_name}:current", default=np.nan, timeout=0.7)
-            if not np.isfinite(actual_current):
-                actual_current = self._pv_get(f"{current_name}:currentRead", default=np.nan, timeout=0.7)
-            if not np.isfinite(desired_current):
-                desired_current = actual_current
+            mover_pv_names += [mover_pv[key] for key in mover_keys]
 
-            ides.append(desired_current)
-            iact.append(actual_current)
-            xdes.append(self._pv_get(mover_pv.get("pv_set_x"), default=np.nan))
-            ydes.append(self._pv_get(mover_pv.get("pv_set_y"), default=np.nan))
-            rolldes.append(self._pv_get(mover_pv.get("pv_set_roll"), default=np.nan))
-            xact.append(self._pv_get(mover_pv.get("pv_read_enc_x"), default=np.nan))
-            yact.append(self._pv_get(mover_pv.get("pv_read_enc_y"), default=np.nan))
-            rollact.append(self._pv_get(mover_pv.get("pv_read_enc_roll"), default=np.nan))
+        def read(pv_names, connection_timeout):
+            values = caget_many(pv_names, timeout=0.7, connection_timeout=connection_timeout)
+            values = np.array([self.make_safe_float(v, default=np.nan) for v in values], dtype=float)
+            return values.reshape(len(names), -1)
 
-        ides = np.array(ides, dtype=float)
-        iact = np.array(iact, dtype=float)
+        currents = read([f"{c}:{field}" for c in current_names for field in current_fields], 5.0)
+        desired, current, current_read = currents.T
+        iact = np.where(np.isfinite(current), current, current_read)
+        ides = np.where(np.isfinite(desired), desired, iact)
+        xdes, ydes, rolldes, xact, yact, rollact = read(mover_pv_names, 2.0).T
 
         try:
             bdes = np.array([self.current_to_k1l(n, i) for n, i in zip(names, ides)], dtype=float)
@@ -981,14 +984,12 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
 
     def get_icts(self, names=None):
         print("Reading ict's...")
-        charge = []
-        for ict in self.ict_names:
-            pv = PV(f'{ict}')
-            charge.append(pv.get())
+        # all ICTs at once (parallel channel access); an ICT that does not answer gives NaN
+        values = caget_many(self.ict_names, timeout=0.5, connection_timeout=1.0)
 
         icts = {
             "names": self.ict_names,
-            "charge": np.array(charge),
+            "charge": np.array([self.make_safe_float(v, default=np.nan) for v in values], dtype=float),
         }
 
         if isinstance(names, str):
