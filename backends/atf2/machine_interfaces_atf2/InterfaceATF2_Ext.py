@@ -884,9 +884,9 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
             if delta_freq == 0:
                 self.reset_energy()
             else:
-                pv_name = f"RAMP:{'PL' if delta_freq > 0 else 'MI'}{abs(delta_freq)}:ONOFF_SW"
+                pv_name = f"RAMP:{'PL' if delta_freq > 0 else 'MI'}{abs(delta_freq)}"
                 self._set_and_verify(lambda: PV('RAMP:CONTROL_ON_SW').put(1), self._pv_readback('RAMP:STATUS_READ'), 1, description="RAMP:STATUS_READ (energy change)", tolerance=1e-3)
-                self._set_and_verify(lambda: PV(pv_name).put(1), self._pv_readback(pv_name), 1, description=f"{pv_name} (energy change)", tolerance=1e-3)
+                self._set_and_verify(lambda: PV(f"{pv_name}:ONOFF_SW").put(1), self._pv_readback(f"{pv_name}:STATUS_READ"), 1, description=f"{pv_name}:STATUS_READ (energy change)", tolerance=1e-3)
             dP_P = -float(delta_freq) / DR_FREQ / DR_MOMENTUM_COMPACTION
             return dP_P
         elif method == EnergyChangeMethod.QUADRUPOLE_SCALING:
@@ -915,14 +915,14 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         return self
 
     def get_delta_freq(self):
-        """The ramp's Δf [kHz]: 0 with the ramp off, else the one RAMP:PL$/MI$ switch that is on; None if not unique."""
+        """The ramp's Δf [kHz]: 0 with the ramp off, else the one RAMP:PL$/MI$ whose STATUS_READ is 1; None if not unique."""
         offsets = [d for d in range(-10, 11) if d != 0]
-        pv_names = ["RAMP:CONTROL_ON_SW"] + [f"RAMP:{'PL' if d > 0 else 'MI'}{abs(d)}:ONOFF_SW" for d in offsets]
-        control, *switches = [self.make_safe_float(v, default=np.nan) for v in caget_many(pv_names, timeout=0.5, connection_timeout=1.0)]
-        if control == 0:
+        pv_names = ["RAMP:STATUS_READ"] + [f"RAMP:{'PL' if d > 0 else 'MI'}{abs(d)}:STATUS_READ" for d in offsets]
+        status, *switches = [self.make_safe_float(v, default=np.nan) for v in caget_many(pv_names, timeout=0.5, connection_timeout=1.0)]
+        if status == 0:
             return 0
         on = [d for d, s in zip(offsets, switches) if s == 1]
-        return on[0] if control == 1 and len(on) == 1 else None
+        return on[0] if status == 1 and len(on) == 1 else None
 
     def get_beam_settings(self):
         return {"energy": {"delta_freq_khz": self.get_delta_freq()},
