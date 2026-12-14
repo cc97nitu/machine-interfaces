@@ -914,21 +914,25 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         self._set_and_verify(lambda: PV('RFGun:LaserIntensity1:Write').put(laser_intensity), self._pv_readback('RFGun:LaserIntensity1:Read'), laser_intensity, description="RFGun:LaserIntensity1 (intensity reset)", tolerance=1e-3)
         return self
 
+    def get_delta_freq(self):
+        """The ramp's Δf [kHz]: 0 with the ramp off, else the one RAMP:PL$/MI$ switch that is on; None if not unique."""
+        offsets = [d for d in range(-10, 11) if d != 0]
+        pv_names = ["RAMP:CONTROL_ON_SW"] + [f"RAMP:{'PL' if d > 0 else 'MI'}{abs(d)}:ONOFF_SW" for d in offsets]
+        control, *switches = [self.make_safe_float(v, default=np.nan) for v in caget_many(pv_names, timeout=0.5, connection_timeout=1.0)]
+        if control == 0:
+            return 0
+        on = [d for d, s in zip(offsets, switches) if s == 1]
+        return on[0] if control == 1 and len(on) == 1 else None
+
     def get_beam_settings(self):
-        settings = {"energy": {}, "intensity": {}}
-        for name, pv_name in (("ramp_control", "RAMP:CONTROL_ON_SW"), ("ramp_pl4", "RAMP:PL4:ONOFF_SW")):
-            settings["energy"][name] = float(PV(pv_name).get())
-            settings["intensity"]["laser_intensity1"] = float(PV('RFGun:LaserIntensity1:Read').get())
-        return settings
+        return {"energy": {"delta_freq_khz": self.get_delta_freq()},
+                "intensity": {"laser_intensity1": float(PV('RFGun:LaserIntensity1:Read').get())}}
 
     def restore_beam_settings(self, settings):
         settings = settings or {}
-        energy = settings.get("energy", {})
-        for name, pv_name in (("ramp_control", "RAMP:CONTROL_ON_SW"), ("ramp_pl4", "RAMP:PL4:ONOFF_SW")):
-            if name in energy:
-                target = float(energy[name])
-                PV(pv_name).put(target)
-                self._wait_for_pv_readback(pv_name, target)
+        delta_freq = settings.get("energy", {}).get("delta_freq_khz")
+        if delta_freq is not None:               # None: the ramp state was not unique, leave the ramp alone
+            self.change_energy(int(delta_freq))
         intensity = settings.get("intensity", {}).get("laser_intensity1")
         if intensity is not None:
             target = float(intensity)
