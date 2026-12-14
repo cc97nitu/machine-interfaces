@@ -148,7 +148,7 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         self.nominal_laser_intensity = nominal_intensity
         self.laser_intensity = PV('RFGun:LaserIntensity1:Read').get()
         self.test_laser_intensity = wfs_intensity
-        self.energy_frequency_offset_khz = 4.0
+        self.energy_frequency_offset_khz = 4  # kHz, an integer from -10 to 10 (RAMP:PL$/MI$)
         #PV('RFGun:LaserIntensity1:Read').get()
 
         # k_T_per_A : integrated-gradient slope GL/I [T/A]
@@ -860,6 +860,17 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         return lambda: self.make_safe_float(PV(pv_name).get(), default=np.nan)
 
     @property
+    def energy_frequency_offset_khz(self):
+        return self._energy_frequency_offset_khz
+
+    @energy_frequency_offset_khz.setter
+    def energy_frequency_offset_khz(self, value):
+        # GUIs pass float(text); the ramp only knows integer kHz
+        if value != round(value):
+            raise ValueError(f"energy_frequency_offset_khz must be an integer number of kHz, got {value!r}")
+        self._energy_frequency_offset_khz = int(value)
+
+    @property
     def dfs_test_energy(self):
         return 1.0 - float(self.energy_frequency_offset_khz) / DR_FREQ / DR_MOMENTUM_COMPACTION
 
@@ -867,11 +878,15 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         if method == EnergyChangeMethod.DEFAULT:
             if delta_freq is None:
                 delta_freq = self.energy_frequency_offset_khz
-            self._set_and_verify(lambda: PV('RAMP:CONTROL_ON_SW').put(1), self._pv_readback('RAMP:CONTROL_ON_SW'), 1, description="RAMP:CONTROL_ON_SW (energy change)", tolerance=1e-3)
-            # delta_freq in kHz
-            ### delta_freq MUST MATCH :MI2: to EPICS --> means "MINUS2"
-            # PV('RAMP:MI2:ONOFF_SW').put(1)
-            self._set_and_verify(lambda: PV('RAMP:PL4:ONOFF_SW').put(1), self._pv_readback('RAMP:PL4:ONOFF_SW'), 1, description="RAMP:PL4:ONOFF_SW (energy change)", tolerance=1e-3)
+            # delta_freq in kHz: the ramp offers the integers -10 ... +10
+            if not isinstance(delta_freq, int) or not -10 <= delta_freq <= 10:
+                raise ValueError(f"delta_freq must be an integer from -10 to 10 kHz, got {delta_freq!r}")
+            if delta_freq == 0:
+                self.reset_energy()
+            else:
+                pv_name = f"RAMP:{'PL' if delta_freq > 0 else 'MI'}{abs(delta_freq)}:ONOFF_SW"
+                self._set_and_verify(lambda: PV('RAMP:CONTROL_ON_SW').put(1), self._pv_readback('RAMP:CONTROL_ON_SW'), 1, description="RAMP:CONTROL_ON_SW (energy change)", tolerance=1e-3)
+                self._set_and_verify(lambda: PV(pv_name).put(1), self._pv_readback(pv_name), 1, description=f"{pv_name} (energy change)", tolerance=1e-3)
             dP_P = -float(delta_freq) / DR_FREQ / DR_MOMENTUM_COMPACTION
             return dP_P
         elif method == EnergyChangeMethod.QUADRUPOLE_SCALING:
