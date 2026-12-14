@@ -885,7 +885,7 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
                 self.reset_energy()
             else:
                 pv_name = f"RAMP:{'PL' if delta_freq > 0 else 'MI'}{abs(delta_freq)}:ONOFF_SW"
-                self._set_and_verify(lambda: PV('RAMP:CONTROL_ON_SW').put(1), self._pv_readback('RAMP:CONTROL_ON_SW'), 1, description="RAMP:CONTROL_ON_SW (energy change)", tolerance=1e-3)
+                self._set_and_verify(lambda: PV('RAMP:CONTROL_ON_SW').put(1), self._pv_readback('RAMP:STATUS_READ'), 1, description="RAMP:STATUS_READ (energy change)", tolerance=1e-3)
                 self._set_and_verify(lambda: PV(pv_name).put(1), self._pv_readback(pv_name), 1, description=f"{pv_name} (energy change)", tolerance=1e-3)
             dP_P = -float(delta_freq) / DR_FREQ / DR_MOMENTUM_COMPACTION
             return dP_P
@@ -894,7 +894,7 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
 
     def reset_energy(self, method = EnergyChangeMethod.DEFAULT):
         if method == EnergyChangeMethod.DEFAULT:
-            self._set_and_verify(lambda: PV('RAMP:CONTROL_OFF_SW').put(0), self._pv_readback('RAMP:CONTROL_ON_SW'), 0, description="RAMP:CONTROL_ON_SW (energy reset)", tolerance=1e-3)
+            self._set_and_verify(lambda: PV('RAMP:CONTROL_OFF_SW').put(0), self._pv_readback('RAMP:STATUS_READ'), 0, description="RAMP:STATUS_READ (energy reset)", tolerance=1e-3)
         elif method == EnergyChangeMethod.QUADRUPOLE_SCALING:
             return self.scale_quadrupoles(scale = 1.0)
 
