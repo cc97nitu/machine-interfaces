@@ -580,8 +580,8 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         h_factor = PV(h_pv_name).get()
         v_factor = PV(v_pv_name).get()
         if h_factor is None or v_factor is None:
-            h_factor = 1.0
-            v_factor = 1.0
+            failed = [name for name, value in ((h_pv_name, h_factor), (v_pv_name, v_factor)) if value is None]
+            raise RuntimeError(f"Couldn't read the pixel calibration [um/px] from {', '.join(failed)}")
         return h_factor, v_factor
 
     def acquire_screen_image(self, screen_name, min_total_intensity=135000, max_retries=3):
@@ -761,11 +761,10 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
         for screen_name in selected_names:
             screen_pv_name = self.screen_pv_names.get(screen_name)
             otr_id = screen_name.replace('OTR', '')
-            hpixel_um, vpixel_um = self.get_pixel_calibrations(screen_pv_name)
-            hpixel = hpixel_um / 1000.0
-            vpixel = vpixel_um / 1000.0
-
             try:
+                hpixel_um, vpixel_um = self.get_pixel_calibrations(screen_pv_name)
+                hpixel = hpixel_um / 1000.0
+                vpixel = vpixel_um / 1000.0
                 if screen_name not in self.screen_backgrounds:
                     self.log(f"Acquiring background image for {screen_name}.")
                     self.acquire_screen_background(screen_name, frames=10)
@@ -774,6 +773,8 @@ class InterfaceATF2_Ext(AbstractMachineInterface):
 
             except Exception as e:
                 self.log(f"Couldn't acquire screen image for {screen_name}, because: {e}")
+                hpixel = np.nan
+                vpixel = np.nan
                 x_mean = np.nan
                 y_mean = np.nan
                 sigx = np.nan
